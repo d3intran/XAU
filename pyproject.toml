@@ -1,0 +1,18 @@
+[project]
+name = "xau-monitor"
+version = "0.1.0"
+description = "XAUUSDc MT5 只读监控、K线复盘看板与交易日志归档"
+readme = "README.md"
+authors = [
+    { name = "d3intran", email = "d3intran@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.165.0",
+    "metatrader5>=5.0.6231",
+    "python-dotenv>=1.2.4",
+    "uvicorn>=0.55.0",
+]
+
+[tool.uv]
+package = false

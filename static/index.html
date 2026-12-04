@@ -1,0 +1,1631 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>XAUUSDc 交易复盘日志</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2309090b'/%3E%3Crect x='11' y='11' width='10' height='10' rx='2' transform='rotate(45 16 16)' fill='%23f4f4f5'/%3E%3C/svg%3E" />
+  <script src="/static/lightweight-charts.js"></script>
+  <style>
+    :root {
+      --bg: #09090b;
+      --chart-bg: #0a0a0c;
+      --panel: #111113;
+      --panel-2: #17171a;
+      --panel-3: #202025;
+      --border: #232328;
+      --border-strong: #3a3a44;
+      --text: #f4f4f5;
+      --text-2: #b8b8c2;
+      --muted: #71717a;
+      --disabled: #34343c;
+      --accent: #f4f4f5;
+      --accent-fg: #09090b;
+      --pos: #22c55e;
+      --neg: #ef4444;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #2c2c33; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #44444e; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      height: 100vh;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top bar */
+    header {
+      min-height: 52px;
+      padding: 8px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 14px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 14px;
+      letter-spacing: 0.4px;
+    }
+    .brand-mark {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      background: var(--text);
+      transform: rotate(45deg);
+      flex-shrink: 0;
+    }
+    .brand-sub {
+      font-size: 12px;
+      font-weight: 400;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0;
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .btn-group {
+      display: inline-flex;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .btn-group button {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 4px 10px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .btn-group button:hover { color: var(--text); }
+    .btn-group button.active {
+      background: var(--accent);
+      color: var(--accent-fg);
+    }
+
+    .btn {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--text-2);
+      padding: 5px 11px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: border-color 0.15s, background 0.15s, color 0.15s;
+    }
+    .btn:hover {
+      border-color: var(--border-strong);
+      color: var(--text);
+      background: var(--panel-3);
+    }
+    .btn.active {
+      border-color: #71717a;
+      color: var(--text);
+      background: #222228;
+    }
+    .btn.primary {
+      background: var(--accent);
+      color: var(--accent-fg);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    .btn.primary:hover {
+      background: #ffffff;
+      border-color: #ffffff;
+      color: #000000;
+    }
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    /* Main workspace */
+    .main {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      position: relative;
+    }
+    .chart-pane {
+      flex: 1;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      background: var(--chart-bg);
+    }
+    #chart {
+      flex: 1;
+      width: 100%;
+      min-height: 0;
+    }
+    .hud {
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      max-width: calc(100% - 86px);
+      z-index: 10;
+      background: rgba(17, 17, 19, 0.82);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 11px;
+      font-size: 11.5px;
+      display: flex;
+      gap: 12px;
+      pointer-events: none;
+      flex-wrap: wrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .hud span { color: var(--muted); }
+    .hud b { color: var(--text); font-weight: 600; margin-left: 3px; }
+    .hud b.vwap-val { color: #d4d4d8; }
+
+    .chart-tip {
+      height: 28px;
+      padding: 0 14px;
+      background: var(--panel);
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .legend-inline {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--muted);
+    }
+    .swatch {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+    .swatch.up { background: #ededed; }
+    .swatch.down { background: #141417; border: 1px solid #8c8c96; }
+
+    /* Collapsible Right Sidebar */
+    aside {
+      width: 368px;
+      height: 100%;
+      min-height: 0;
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+      transition: width 0.22s ease, border-color 0.22s ease;
+      overflow: hidden;
+    }
+    aside.collapsed {
+      width: 0;
+      border-left-color: transparent;
+    }
+    .aside-inner {
+      width: 368px;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .side-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      overscroll-behavior: contain;
+    }
+
+    .side-head {
+      padding: 12px 14px 10px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .side-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 9px;
+    }
+    .side-title {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.4px;
+      color: var(--text);
+    }
+    .side-count {
+      font-size: 11.5px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .filter-chips {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .chip {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      cursor: pointer;
+      transition: all 0.14s;
+    }
+    .chip:hover {
+      color: var(--text);
+      border-color: var(--border-strong);
+    }
+    .chip.active {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: var(--accent-fg);
+      font-weight: 600;
+    }
+
+    /* Calendar Date Index */
+    .cal-section {
+      padding: 12px 14px 10px;
+      border-bottom: 1px solid var(--border);
+      background: #0e0e10;
+      flex-shrink: 0;
+    }
+    .cal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+    .cal-month {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: 0.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .cal-nav {
+      display: flex;
+      gap: 4px;
+    }
+    .cal-nav button {
+      width: 24px;
+      height: 24px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text-2);
+      font-size: 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.14s;
+    }
+    .cal-nav button:hover {
+      border-color: var(--border-strong);
+      color: var(--text);
+      background: var(--panel-3);
+    }
+
+    .cal-weekdays {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 4px;
+      margin-bottom: 4px;
+    }
+    .cal-weekdays span {
+      text-align: center;
+      font-size: 10px;
+      color: var(--muted);
+      padding: 2px 0;
+    }
+
+    .cal-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 4px;
+    }
+    .cal-day {
+      height: 34px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      position: relative;
+      transition: all 0.14s;
+    }
+    /* Inactive day: gray & non-clickable */
+    .cal-day.inactive {
+      color: var(--disabled);
+      cursor: not-allowed;
+    }
+    .cal-day.inactive.other-month {
+      color: #25252b;
+    }
+    /* Active day: bright & clickable */
+    .cal-day.active-day {
+      color: var(--text);
+      background: #1b1b20;
+      border-color: #3f3f4a;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .cal-day.active-day:hover {
+      background: #27272f;
+      border-color: #a1a1aa;
+      color: #ffffff;
+    }
+    .cal-day.active-day .day-dot {
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: #e4e4e7;
+    }
+    /* Expanded / selected day: crisp inverted white */
+    .cal-day.active-day.expanded {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-fg);
+    }
+    .cal-day.active-day.expanded .day-dot {
+      background: var(--accent-fg);
+    }
+    .cal-day .day-sub {
+      font-size: 9px;
+      line-height: 1;
+      opacity: 0.72;
+    }
+
+    .cal-legend {
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+    .cal-legend-items {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .dot-lit {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--text);
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+    .dot-dim {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--disabled);
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+
+    /* Collapsible Date Accordion List */
+    .date-groups {
+      padding: 10px 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .date-group {
+      flex-shrink: 0;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--panel-2);
+      overflow: hidden;
+      transition: border-color 0.15s;
+    }
+    .date-group.open {
+      border-color: #3a3a44;
+    }
+    .date-group-head {
+      width: 100%;
+      flex-shrink: 0;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.14s;
+    }
+    .date-group-head:hover {
+      background: var(--panel-3);
+    }
+    .dg-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .dg-arrow {
+      font-size: 10px;
+      color: var(--muted);
+      transition: transform 0.18s ease;
+      display: inline-block;
+      width: 12px;
+      text-align: center;
+    }
+    .date-group.open .dg-arrow {
+      transform: rotate(90deg);
+      color: var(--text);
+    }
+    .dg-date {
+      font-size: 13px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.2px;
+    }
+    .dg-weekday {
+      font-size: 11px;
+      color: var(--muted);
+      font-weight: 400;
+    }
+    .dg-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
+    }
+    .dg-badge {
+      font-size: 11px;
+      color: var(--text-2);
+      background: #23232a;
+      border: 1px solid #2f2f38;
+      padding: 1px 7px;
+      border-radius: 999px;
+    }
+    .dg-pnl {
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .dg-pnl.pos { color: var(--pos); }
+    .dg-pnl.neg { color: var(--neg); }
+
+    .date-group-body {
+      display: none;
+      padding: 4px 10px 10px;
+      border-top: 1px solid var(--border);
+      background: #121215;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .date-group.open .date-group-body {
+      display: flex;
+    }
+
+    /* Note Card inside Date Drawer */
+    .note-card {
+      flex-shrink: 0;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--text-2);
+      border-radius: 6px;
+      padding: 9px 11px;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .note-card:hover {
+      border-color: #464652;
+      background: #1c1c21;
+    }
+    .note-card.active {
+      border-color: #e4e4e7;
+      background: #1e1e24;
+      box-shadow: 0 0 0 1px rgba(244, 244, 245, 0.25);
+    }
+    .card-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 5px;
+    }
+    .tag-pill {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 4px;
+      letter-spacing: 0.2px;
+    }
+    .card-time {
+      font-size: 11px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .card-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 5px;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .card-block {
+      font-size: 11.8px;
+      line-height: 1.55;
+      color: var(--text-2);
+      margin-bottom: 4px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .card-block b {
+      color: var(--muted);
+      font-weight: 600;
+      margin-right: 4px;
+    }
+    .card-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      margin-top: 6px;
+      padding-top: 5px;
+      border-top: 1px dashed #27272e;
+    }
+    .link-btn {
+      background: none;
+      border: none;
+      color: var(--muted);
+      font-size: 11px;
+      cursor: pointer;
+      transition: color 0.14s;
+    }
+    .link-btn:hover { color: var(--text); }
+    .link-btn.danger:hover { color: var(--neg); }
+
+    .empty-hint {
+      color: var(--muted);
+      font-size: 12px;
+      text-align: center;
+      padding: 26px 12px;
+      line-height: 1.6;
+    }
+
+    .deals-bar {
+      padding: 9px 14px;
+      border-top: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: var(--muted);
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
+    }
+    .deals-bar strong.pos { color: var(--pos); }
+    .deals-bar strong.neg { color: var(--neg); }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 470px;
+      max-width: 94vw;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: var(--panel);
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 18px 20px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+    }
+    .modal h3 {
+      font-size: 14.5px;
+      font-weight: 600;
+      margin-bottom: 14px;
+      color: var(--text);
+    }
+    .form-row { margin-bottom: 11px; }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    label { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
+    input, select, textarea {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-size: 12.5px;
+      font-family: inherit;
+      transition: border-color 0.14s;
+    }
+    textarea { resize: vertical; min-height: 70px; line-height: 1.5; }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: #a1a1aa; }
+    .modal-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .toast {
+      position: absolute;
+      bottom: 40px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--accent);
+      color: var(--accent-fg);
+      font-weight: 600;
+      padding: 7px 16px;
+      border-radius: 999px;
+      font-size: 12px;
+      display: none;
+      z-index: 120;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="brand-mark"></span>
+      <span>XAUUSDc 复盘日志</span>
+      <span id="statusText" class="brand-sub">加载中...</span>
+    </div>
+    <div class="toolbar">
+      <div class="btn-group" id="tfGroup">
+        <button data-tf="M5" class="active">M5</button>
+        <button data-tf="M15">M15</button>
+        <button data-tf="H1">H1</button>
+      </div>
+      <button id="toggleVwap" class="btn active">VWAP</button>
+      <button id="toggleDeals" class="btn active">实盘交割</button>
+      <button id="syncBtn" class="btn">同步 MT5</button>
+      <button id="newNoteBtn" class="btn primary">+ 记一笔</button>
+      <button id="toggleSidebarBtn" class="btn" title="折叠/展开右侧日期面板">收起侧栏</button>
+    </div>
+  </header>
+
+  <div class="main">
+    <section class="chart-pane">
+      <div class="hud" id="hud">
+        <span>时间<b id="hTime">--</b></span>
+        <span>开<b id="hO">--</b></span>
+        <span>高<b id="hH">--</b></span>
+        <span>低<b id="hL">--</b></span>
+        <span>收<b id="hC">--</b></span>
+        <span>量<b id="hV">--</b></span>
+        <span>VWAP<b id="hVwap" class="vwap-val">--</b></span>
+      </div>
+      <div id="chart"></div>
+      <div class="toast" id="toast"></div>
+      <div class="chart-tip">
+        <span>点击任意 K 线可新建或定位复盘备注 · 鼠标滚轮缩放，拖拽平移</span>
+        <div class="legend-inline">
+          <span class="legend-item"><i class="swatch up"></i>阳线</span>
+          <span class="legend-item"><i class="swatch down"></i>阴线</span>
+        </div>
+      </div>
+    </section>
+
+    <aside id="sidebar">
+      <div class="aside-inner">
+        <div class="side-head">
+          <div class="side-title-row">
+            <span class="side-title">日期索引</span>
+            <span class="side-count" id="noteCount">0 条记录</span>
+          </div>
+          <div class="filter-chips" id="filterChips"></div>
+        </div>
+
+        <div class="side-scroll" id="sideScroll">
+          <div class="cal-section">
+            <div class="cal-header">
+              <span class="cal-month" id="calMonthLabel">2026年 12月</span>
+              <div class="cal-nav">
+                <button id="calPrev" title="上个月">‹</button>
+                <button id="calNext" title="下个月">›</button>
+              </div>
+            </div>
+            <div class="cal-weekdays">
+              <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+            </div>
+            <div class="cal-grid" id="calGrid"></div>
+            <div class="cal-legend">
+              <div class="cal-legend-items">
+                <span><i class="dot-lit"></i>有活动可展开</span>
+                <span><i class="dot-dim"></i>无活动</span>
+              </div>
+              <button id="collapseAllBtn" class="link-btn" style="font-size:10.5px;">全部折叠</button>
+            </div>
+          </div>
+
+          <div class="date-groups" id="dateGroups"></div>
+        </div>
+
+        <div class="deals-bar" id="dealsBar">
+          <span>实盘交割统计</span>
+          <strong>加载中...</strong>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Note Modal -->
+  <div class="modal-backdrop" id="modalBackdrop">
+    <div class="modal">
+      <h3 id="modalTitle">添加 K 线复盘备注</h3>
+      <form id="noteForm">
+        <input type="hidden" id="noteId" />
+        <div class="form-grid">
+          <div class="form-row">
+            <label>K 线时间（北京时间）</label>
+            <input type="datetime-local" id="noteTime" required />
+          </div>
+          <div class="form-row">
+            <label>标注价格</label>
+            <input type="number" step="0.01" id="notePrice" required />
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="form-row">
+            <label>复盘标签</label>
+            <select id="noteTag">
+              <option value="完美执行">完美执行</option>
+              <option value="踩坑">踩坑</option>
+              <option value="重大失误">重大失误</option>
+              <option value="心理复盘">心理复盘</option>
+              <option value="每日复盘">每日复盘</option>
+              <option value="过早锁盈">过早锁盈</option>
+              <option value="踏空">踏空</option>
+              <option value="盘面观察">盘面观察</option>
+              <option value="生活成本">生活成本</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>主要观察周期</label>
+            <select id="noteTf">
+              <option value="M5">M5</option>
+              <option value="M15">M15</option>
+              <option value="H1">H1</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <label>标题（一眼看懂的核心事件）</label>
+          <input type="text" id="noteTitleInput" placeholder="如：3651.7 破位回踩空 → 3627.5 止盈" required />
+        </div>
+        <div class="form-row">
+          <label>当时形态 / 盘面特征</label>
+          <textarea id="notePattern" placeholder="当时的 K 线结构、量能、VWAP 位置..."></textarea>
+        </div>
+        <div class="form-row">
+          <label>心得 / 下次优化规则</label>
+          <textarea id="noteReflection" placeholder="做对了什么，下次遇到同类情况怎么处理..." required></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" id="cancelModal">取消</button>
+          <button type="submit" class="btn primary">保存备注</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    // Vivid marker accents designed specifically to pop against monochrome black & white candlesticks
+    const TAG_STYLES = {
+      "踩坑":     { color: "#f43f5e", bg: "rgba(244,63,94,0.16)", pos: "aboveBar", shape: "arrowDown" },
+      "重大失误": { color: "#ef4444", bg: "rgba(239,68,68,0.20)", pos: "aboveBar", shape: "arrowDown" },
+      "心理复盘": { color: "#c084fc", bg: "rgba(192,132,252,0.18)", pos: "belowBar", shape: "square" },
+      "每日复盘": { color: "#818cf8", bg: "rgba(129,140,248,0.18)", pos: "belowBar", shape: "square" },
+      "完美执行": { color: "#10b981", bg: "rgba(16,185,129,0.18)", pos: "belowBar", shape: "arrowUp" },
+      "过早锁盈": { color: "#fb923c", bg: "rgba(251,146,60,0.16)", pos: "aboveBar", shape: "circle" },
+      "踏空":     { color: "#f59e0b", bg: "rgba(245,158,11,0.16)", pos: "aboveBar", shape: "circle" },
+      "盘面观察": { color: "#38bdf8", bg: "rgba(56,189,248,0.16)", pos: "aboveBar", shape: "square" },
+      "生活成本": { color: "#a1a1aa", bg: "rgba(161,161,170,0.18)", pos: "aboveBar", shape: "circle" },
+    };
+
+    const WEEKDAYS_ZH = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+    const BJ_OFFSET_SEC = 8 * 3600;
+
+    let currentTf = "M5";
+    let showVwap = true;
+    let showDeals = true;
+    let sidebarCollapsed = false;
+    let activeTagFilter = "全部";
+    let activeNoteId = null;
+
+    // Collapsed by default: dates show first, click a bright date to expand!
+    let expandedDates = new Set();
+    let calYear = 2026;
+    let calMonth = 12; // 1-12
+    let calInitialized = false;
+
+    let candles = [];
+    let vwapMap = new Map();
+    let deals = [];
+    let notes = [];
+
+    function pad(n) { return String(n).padStart(2, "0"); }
+
+    function bjParts(ts) {
+      const d = new Date((ts + BJ_OFFSET_SEC) * 1000);
+      return {
+        y: d.getUTCFullYear(),
+        m: d.getUTCMonth() + 1,
+        d: d.getUTCDate(),
+        hh: d.getUTCHours(),
+        mm: d.getUTCMinutes(),
+        ss: d.getUTCSeconds(),
+        dow: d.getUTCDay(),
+      };
+    }
+
+    function dateKeyFromTs(ts) {
+      const p = bjParts(ts);
+      return `${p.y}-${pad(p.m)}-${pad(p.d)}`;
+    }
+
+    function weekdayFromKey(dateStr) {
+      const [y, m, d] = dateStr.split("-").map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      return WEEKDAYS_ZH[dt.getUTCDay()];
+    }
+
+    function fmtBJ(ts, withSeconds = false) {
+      const p = bjParts(ts);
+      const base = `${pad(p.m)}-${pad(p.d)} ${pad(p.hh)}:${pad(p.mm)}`;
+      return withSeconds ? `${base}:${pad(p.ss)}` : base;
+    }
+
+    function fmtTimeOnly(ts) {
+      const p = bjParts(ts);
+      return `${pad(p.hh)}:${pad(p.mm)}`;
+    }
+
+    function toDatetimeLocal(ts) {
+      const p = bjParts(ts);
+      return `${p.y}-${pad(p.m)}-${pad(p.d)}T${pad(p.hh)}:${pad(p.mm)}`;
+    }
+
+    function fromDatetimeLocal(val) {
+      // Interpret datetime-local input strictly as Beijing Time (UTC+8)
+      const [datePart, timePart] = val.split("T");
+      const [y, m, d] = datePart.split("-").map(Number);
+      const [hh, mm] = timePart.split(":").map(Number);
+      return Math.floor(Date.UTC(y, m - 1, d, hh, mm, 0) / 1000) - BJ_OFFSET_SEC;
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.style.display = "none"; }, 2600);
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    // Initialize monochrome chart
+    const chartEl = document.getElementById("chart");
+    const chart = LightweightCharts.createChart(chartEl, {
+      layout: {
+        background: { color: "#0a0a0c" },
+        textColor: "#8c8c96",
+        fontSize: 11.5,
+      },
+      grid: {
+        vertLines: { color: "#151519" },
+        horzLines: { color: "#151519" },
+      },
+      crosshair: {
+        mode: LightweightCharts.CrosshairMode.Normal,
+        vertLine: { color: "#52525b", style: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: "#27272e" },
+        horzLine: { color: "#52525b", style: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: "#27272e" },
+      },
+      rightPriceScale: { borderColor: "#232328" },
+      localization: {
+        timeFormatter: (ts) => fmtBJ(ts),
+      },
+      timeScale: {
+        borderColor: "#232328",
+        rightOffset: 8,
+        timeVisible: true,
+        secondsVisible: false,
+        tickMarkFormatter: (ts) => {
+          const p = bjParts(ts);
+          return p.hh === 0 && p.mm === 0 ? `${pad(p.m)}-${pad(p.d)}` : `${pad(p.hh)}:${pad(p.mm)}`;
+        },
+      },
+    });
+
+    // Pure Black & White Candlesticks (White solid = Up, Matte Black w/ silver frame = Down)
+    const candleSeries = chart.addCandlestickSeries({
+      upColor: "#ededed",
+      borderUpColor: "#ededed",
+      wickUpColor: "#c4c4cc",
+      downColor: "#141417",
+      borderDownColor: "#8c8c96",
+      wickDownColor: "#8c8c96",
+    });
+
+    // Subtle monochrome volume histogram
+    const volumeSeries = chart.addHistogramSeries({
+      priceFormat: { type: "volume" },
+      priceScaleId: "vol",
+      lastValueVisible: false,
+      priceLineVisible: false,
+    });
+    chart.priceScale("vol").applyOptions({
+      scaleMargins: { top: 0.84, bottom: 0 },
+    });
+
+    // Refined muted dashed VWAP baseline (stays understated so markers dominate)
+    const vwapSeries = chart.addLineSeries({
+      color: "rgba(212, 212, 216, 0.52)",
+      lineWidth: 1.5,
+      lineStyle: LightweightCharts.LineStyle.Dashed,
+      crosshairMarkerVisible: false,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+
+    function resizeChart() {
+      if (chartEl.clientWidth > 0 && chartEl.clientHeight > 0) {
+        chart.applyOptions({ width: chartEl.clientWidth, height: chartEl.clientHeight });
+      }
+    }
+    window.addEventListener("resize", resizeChart);
+    new ResizeObserver(resizeChart).observe(chartEl);
+    resizeChart();
+
+    function snapTimeToBar(ts) {
+      if (!candles.length) return ts;
+      let best = candles[0].time;
+      for (const c of candles) {
+        if (c.time <= ts) best = c.time;
+        else break;
+      }
+      return best;
+    }
+
+    function getFilteredNotes() {
+      return activeTagFilter === "全部"
+        ? notes
+        : notes.filter((n) => n.tag === activeTagFilter);
+    }
+
+    function buildDayActivityMap() {
+      const map = new Map();
+      const ensure = (k) => {
+        if (!map.has(k)) map.set(k, { notes: [], deals: [], closedPnlUsd: 0, closedCount: 0 });
+        return map.get(k);
+      };
+      for (const n of getFilteredNotes()) {
+        ensure(dateKeyFromTs(n.time)).notes.push(n);
+      }
+      // Deals still count as activity when filter is "全部"
+      for (const d of deals) {
+        const k = dateKeyFromTs(d.time);
+        if (activeTagFilter === "全部" || map.has(k)) {
+          const item = ensure(k);
+          item.deals.push(d);
+          if (d.entry_type === "OUT") {
+            item.closedCount += 1;
+            item.closedPnlUsd += d.profit / (d.currency === "USC" ? 100 : 1);
+          }
+        }
+      }
+      return map;
+    }
+
+    function renderMarkers() {
+      const markers = [];
+      if (showDeals) {
+        for (const d of deals) {
+          const t = snapTimeToBar(d.time);
+          const isIn = d.entry_type === "IN";
+          const usd = d.profit / (d.currency === "USC" ? 100 : 1);
+          const label = isIn
+            ? `${d.side === "SELL" ? "空" : "多"}${d.volume}`
+            : `${usd >= 0 ? "+" : ""}${usd.toFixed(1)}U`;
+          markers.push({
+            time: t,
+            position: isIn ? (d.side === "SELL" ? "aboveBar" : "belowBar") : "belowBar",
+            color: isIn ? (d.side === "SELL" ? "#fb7185" : "#34d399") : (usd >= 0 ? "#22c55e" : "#ef4444"),
+            shape: isIn ? (d.side === "SELL" ? "arrowDown" : "arrowUp") : "circle",
+            text: label,
+          });
+        }
+      }
+
+      for (const n of getFilteredNotes()) {
+        const st = TAG_STYLES[n.tag] || { color: "#38bdf8", pos: "aboveBar", shape: "circle" };
+        markers.push({
+          time: snapTimeToBar(n.time),
+          position: st.pos,
+          color: n.id === activeNoteId ? "#ffffff" : st.color,
+          shape: st.shape,
+          text: n.tag,
+        });
+      }
+
+      markers.sort((a, b) => a.time - b.time);
+      candleSeries.setMarkers(markers);
+    }
+
+    function renderFilterChips() {
+      const tagSet = new Set(["全部", ...Object.keys(TAG_STYLES)]);
+      for (const n of notes) {
+        if (n.tag) tagSet.add(n.tag);
+      }
+      const tags = Array.from(tagSet);
+      const wrap = document.getElementById("filterChips");
+      wrap.innerHTML = "";
+      for (const tag of tags) {
+        const btn = document.createElement("button");
+        btn.className = `chip ${activeTagFilter === tag ? "active" : ""}`;
+        btn.textContent = tag;
+        btn.onclick = () => {
+          activeTagFilter = tag;
+          renderFilterChips();
+          renderSidebarContent();
+          renderMarkers();
+        };
+        wrap.appendChild(btn);
+      }
+    }
+
+    function focusCandle(ts) {
+      if (!candles.length) return;
+      const snapped = snapTimeToBar(ts);
+      const idx = candles.findIndex((c) => c.time === snapped);
+      if (idx === -1) return;
+      const half = currentTf === "M5" ? 36 : (currentTf === "M15" ? 24 : 14);
+      chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, idx - half),
+        to: Math.min(candles.length + 4, idx + half),
+      });
+    }
+
+    function focusDate(dateStr) {
+      if (!candles.length) return;
+      let firstIdx = -1;
+      let lastIdx = -1;
+      for (let i = 0; i < candles.length; i++) {
+        if (dateKeyFromTs(candles[i].time) === dateStr) {
+          if (firstIdx === -1) firstIdx = i;
+          lastIdx = i;
+        }
+      }
+      if (firstIdx === -1) return;
+      const minSpan = 18;
+      const span = lastIdx - firstIdx;
+      const padLeft = span < minSpan ? Math.floor((minSpan - span) / 2) : 0;
+      const padRight = span < minSpan ? Math.ceil((minSpan - span) / 2) + 4 : 8;
+      chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, firstIdx - padLeft),
+        to: lastIdx + padRight,
+      });
+    }
+
+    function toggleDateExpanded(dateStr, shouldFocusChart = true, scrollToGroup = false) {
+      if (expandedDates.has(dateStr)) {
+        expandedDates.delete(dateStr);
+      } else {
+        expandedDates.add(dateStr);
+        if (shouldFocusChart) focusDate(dateStr);
+      }
+      renderSidebarContent();
+      if (scrollToGroup && expandedDates.has(dateStr)) {
+        requestAnimationFrame(() => {
+          const grp = document.querySelector(`.date-group[data-date="${dateStr}"]`);
+          if (grp) grp.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      }
+    }
+
+    function renderCalendar(activityMap) {
+      document.getElementById("calMonthLabel").textContent = `${calYear}年 ${pad(calMonth)}月`;
+      const grid = document.getElementById("calGrid");
+      grid.innerHTML = "";
+
+      // Build Monday-first calendar cells for calYear / calMonth
+      const firstOfMonth = new Date(Date.UTC(calYear, calMonth - 1, 1));
+      const daysInMonth = new Date(Date.UTC(calYear, calMonth, 0)).getUTCDate();
+      // Convert Sunday=0..Saturday=6 into Monday=0..Sunday=6
+      const leadBlanks = (firstOfMonth.getUTCDay() + 6) % 7;
+      const totalCells = Math.ceil((leadBlanks + daysInMonth) / 7) * 7;
+
+      const startUtc = new Date(Date.UTC(calYear, calMonth - 1, 1 - leadBlanks));
+
+      for (let i = 0; i < totalCells; i++) {
+        const dt = new Date(startUtc.getTime() + i * 86400 * 1000);
+        const y = dt.getUTCFullYear();
+        const m = dt.getUTCMonth() + 1;
+        const d = dt.getUTCDate();
+        const key = `${y}-${pad(m)}-${pad(d)}`;
+        const isCurrentMonth = (y === calYear && m === calMonth);
+        const act = activityMap.get(key);
+        const hasActivity = Boolean(act && (act.notes.length > 0 || act.deals.length > 0));
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const isExpanded = expandedDates.has(key);
+
+        if (hasActivity) {
+          btn.className = `cal-day active-day ${isExpanded ? "expanded" : ""}`;
+          btn.title = `${key}：${act.notes.length} 条心得` + (act.closedCount ? ` · ${act.closedCount} 笔平仓` : "");
+          const dayLabel = isCurrentMonth ? `${d}` : `${m}/${d}`;
+          btn.innerHTML = `<span>${dayLabel}</span><span class="day-dot"></span>`;
+          btn.onclick = () => toggleDateExpanded(key, true, true);
+        } else {
+          btn.className = `cal-day inactive ${isCurrentMonth ? "" : "other-month"}`;
+          btn.disabled = true;
+          btn.setAttribute("aria-disabled", "true");
+          btn.innerHTML = `<span>${d}</span>`;
+        }
+        grid.appendChild(btn);
+      }
+    }
+
+    function renderDateGroups(activityMap) {
+      const container = document.getElementById("dateGroups");
+      const filteredNotes = getFilteredNotes();
+      const activeDateKeys = Array.from(activityMap.keys()).sort((a, b) => b.localeCompare(a));
+
+      document.getElementById("noteCount").textContent = `${filteredNotes.length} 条 · ${activeDateKeys.length} 个活跃日`;
+
+      if (!activeDateKeys.length) {
+        container.innerHTML = `<div class="empty-hint">当前筛选条件下暂无复盘记录<br/>点击任意一根 K 线即可添加</div>`;
+        return;
+      }
+
+      container.innerHTML = "";
+      for (const dateStr of activeDateKeys) {
+        const info = activityMap.get(dateStr);
+        const isOpen = expandedDates.has(dateStr);
+
+        const group = document.createElement("div");
+        group.className = `date-group ${isOpen ? "open" : ""}`;
+        group.dataset.date = dateStr;
+
+        const pnlHtml = info.closedCount > 0
+          ? `<span class="dg-pnl ${info.closedPnlUsd >= 0 ? "pos" : "neg"}">${info.closedPnlUsd >= 0 ? "+" : ""}${info.closedPnlUsd.toFixed(2)}U</span>`
+          : "";
+
+        const head = document.createElement("button");
+        head.type = "button";
+        head.className = "date-group-head";
+        head.innerHTML = `
+          <div class="dg-left">
+            <span class="dg-arrow">▸</span>
+            <span class="dg-date">${dateStr}</span>
+            <span class="dg-weekday">${weekdayFromKey(dateStr)}</span>
+          </div>
+          <div class="dg-right">
+            ${pnlHtml}
+            <span class="dg-badge">${info.notes.length} 条</span>
+          </div>
+        `;
+        head.onclick = () => toggleDateExpanded(dateStr, true);
+        group.appendChild(head);
+
+        const body = document.createElement("div");
+        body.className = "date-group-body";
+
+        if (!info.notes.length) {
+          body.innerHTML = `<div class="empty-hint" style="padding:14px 8px;">当日有实盘成交，暂无心得备注</div>`;
+        } else {
+          for (const n of info.notes) {
+            const st = TAG_STYLES[n.tag] || { color: "#38bdf8", bg: "rgba(56,189,248,0.16)" };
+            const card = document.createElement("div");
+            card.className = `note-card ${n.id === activeNoteId ? "active" : ""}`;
+            card.dataset.noteId = String(n.id);
+            card.style.borderLeftColor = st.color;
+            card.innerHTML = `
+              <div class="card-meta">
+                <span class="tag-pill" style="color:${st.color};background:${st.bg}">${escapeHtml(n.tag)}</span>
+                <span class="card-time">${fmtTimeOnly(n.time)} · @${Number(n.price).toFixed(2)}</span>
+              </div>
+              <div class="card-title">${escapeHtml(n.title)}</div>
+              ${n.pattern ? `<div class="card-block"><b>盘面</b>${escapeHtml(n.pattern)}</div>` : ""}
+              <div class="card-block"><b>心得</b>${escapeHtml(n.reflection)}</div>
+              <div class="card-actions">
+                <button class="link-btn" data-act="edit">编辑</button>
+                <button class="link-btn danger" data-act="del">删除</button>
+              </div>
+            `;
+            card.onclick = (e) => {
+              if (e.target.dataset.act === "edit") {
+                e.stopPropagation();
+                openModal(n);
+                return;
+              }
+              if (e.target.dataset.act === "del") {
+                e.stopPropagation();
+                deleteNote(n.id);
+                return;
+              }
+              activeNoteId = n.id;
+              renderSidebarContent();
+              renderMarkers();
+              focusCandle(n.time);
+            };
+            body.appendChild(card);
+          }
+        }
+
+        group.appendChild(body);
+        container.appendChild(group);
+      }
+    }
+
+    function renderSidebarContent() {
+      const scroller = document.getElementById("sideScroll");
+      const prevScrollTop = scroller ? scroller.scrollTop : 0;
+      const activityMap = buildDayActivityMap();
+      if (!calInitialized && activityMap.size > 0) {
+        const latestKey = Array.from(activityMap.keys()).sort().at(-1);
+        const [y, m] = latestKey.split("-").map(Number);
+        calYear = y;
+        calMonth = m;
+        calInitialized = true;
+      }
+      renderCalendar(activityMap);
+      renderDateGroups(activityMap);
+      if (scroller) scroller.scrollTop = prevScrollTop;
+    }
+
+    function renderDealsSummary() {
+      const bar = document.getElementById("dealsBar");
+      const closed = deals.filter((d) => d.entry_type === "OUT");
+      const totalUsd = closed.reduce((acc, d) => acc + d.profit / (d.currency === "USC" ? 100 : 1), 0);
+      const cls = totalUsd >= 0 ? "pos" : "neg";
+      bar.innerHTML = `
+        <span>实盘已平仓 ${closed.length} 笔</span>
+        <strong class="${cls}">${totalUsd >= 0 ? "+" : ""}${totalUsd.toFixed(2)} USD</strong>
+      `;
+    }
+
+    function setSidebarCollapsed(collapsed) {
+      sidebarCollapsed = collapsed;
+      const aside = document.getElementById("sidebar");
+      const btn = document.getElementById("toggleSidebarBtn");
+      aside.classList.toggle("collapsed", collapsed);
+      btn.textContent = collapsed ? "展开日志" : "收起侧栏";
+      setTimeout(resizeChart, 240);
+    }
+
+    // Crosshair HUD
+    chart.subscribeCrosshairMove((param) => {
+      if (!param || !param.time) return;
+      const bar = param.seriesData.get(candleSeries);
+      const vol = param.seriesData.get(volumeSeries);
+      if (!bar) return;
+      document.getElementById("hTime").textContent = fmtBJ(param.time);
+      document.getElementById("hO").textContent = bar.open.toFixed(2);
+      document.getElementById("hH").textContent = bar.high.toFixed(2);
+      document.getElementById("hL").textContent = bar.low.toFixed(2);
+      document.getElementById("hC").textContent = bar.close.toFixed(2);
+      document.getElementById("hV").textContent = vol ? Math.round(vol.value) : "--";
+      const vw = vwapMap.get(param.time);
+      document.getElementById("hVwap").textContent = vw ? vw.toFixed(2) : "--";
+    });
+
+    // Click candle -> select existing visible note (cycling if multiple share a bar) or open modal for new note
+    chart.subscribeClick((param) => {
+      if (!param || !param.time) return;
+      const bar = param.seriesData.get(candleSeries);
+      if (!bar) return;
+      const matches = getFilteredNotes().filter((n) => snapTimeToBar(n.time) === param.time);
+      if (matches.length > 0) {
+        const curIdx = matches.findIndex((n) => n.id === activeNoteId);
+        const existing = matches[(curIdx + 1) % matches.length];
+        activeNoteId = existing.id;
+        const dk = dateKeyFromTs(existing.time);
+        const [y, m] = dk.split("-").map(Number);
+        calYear = y;
+        calMonth = m;
+        expandedDates.add(dk);
+        const wasCollapsed = sidebarCollapsed;
+        if (sidebarCollapsed) setSidebarCollapsed(false);
+        renderSidebarContent();
+        renderMarkers();
+        setTimeout(() => {
+          const el = document.querySelector(`.note-card[data-note-id="${existing.id}"]`);
+          if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, wasCollapsed ? 240 : 30);
+        return;
+      }
+      openModal({
+        time: param.time,
+        price: bar.close,
+        timeframe: currentTf,
+        tag: "盘面观察",
+        title: "",
+        pattern: "",
+        reflection: "",
+      });
+    });
+
+    // Modal handlers
+    const backdrop = document.getElementById("modalBackdrop");
+    function openModal(note) {
+      document.getElementById("modalTitle").textContent = note.id ? "编辑复盘备注" : "添加 K 线复盘备注";
+      document.getElementById("noteId").value = note.id || "";
+      document.getElementById("noteTime").value = toDatetimeLocal(note.time || Math.floor(Date.now() / 1000));
+      document.getElementById("notePrice").value = Number(note.price || (candles.at(-1)?.close ?? 3630)).toFixed(2);
+      const tagSelect = document.getElementById("noteTag");
+      const targetTag = note.tag || "盘面观察";
+      if (!Array.from(tagSelect.options).some((opt) => opt.value === targetTag)) {
+        const opt = document.createElement("option");
+        opt.value = targetTag;
+        opt.textContent = targetTag;
+        tagSelect.appendChild(opt);
+      }
+      tagSelect.value = targetTag;
+      document.getElementById("noteTf").value = note.timeframe || currentTf;
+      document.getElementById("noteTitleInput").value = note.title || "";
+      document.getElementById("notePattern").value = note.pattern || "";
+      document.getElementById("noteReflection").value = note.reflection || "";
+      backdrop.classList.add("open");
+    }
+    function closeModal() { backdrop.classList.remove("open"); }
+    document.getElementById("cancelModal").onclick = closeModal;
+    backdrop.onclick = (e) => { if (e.target === backdrop) closeModal(); };
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && backdrop.classList.contains("open")) closeModal();
+    });
+    document.getElementById("newNoteBtn").onclick = () => openModal({});
+
+    document.getElementById("noteForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const id = document.getElementById("noteId").value;
+      const payload = {
+        time: fromDatetimeLocal(document.getElementById("noteTime").value),
+        price: parseFloat(document.getElementById("notePrice").value),
+        timeframe: document.getElementById("noteTf").value,
+        tag: document.getElementById("noteTag").value,
+        title: document.getElementById("noteTitleInput").value.trim(),
+        pattern: document.getElementById("notePattern").value.trim(),
+        reflection: document.getElementById("noteReflection").value.trim(),
+      };
+      const url = id ? `/api/notes/${id}` : "/api/notes";
+      const method = id ? "PUT" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        let errMsg = "保存失败";
+        try {
+          const errData = await res.json();
+          if (typeof errData.detail === "string") errMsg = `保存失败：${errData.detail}`;
+          else if (Array.isArray(errData.detail) && errData.detail[0]?.msg) {
+            errMsg = `保存失败：${errData.detail[0].msg}`;
+          }
+        } catch {}
+        showToast(errMsg);
+        return;
+      }
+      const data = await res.json();
+      activeNoteId = data.note.id;
+      const dk = dateKeyFromTs(data.note.time);
+      expandedDates.add(dk);
+      closeModal();
+      await loadNotes();
+      focusCandle(data.note.time);
+      showToast(id ? "已更新复盘备注" : "已添加到 K 线备注");
+    };
+
+    async function deleteNote(id) {
+      if (!confirm("确定删除这条复盘备注？")) return;
+      const res = await fetch(`/api/notes/${id}`, { method: "DELETE" });
+      if (res.ok) {
+        if (activeNoteId === id) activeNoteId = null;
+        await loadNotes();
+        showToast("已删除备注");
+      } else {
+        showToast("删除失败");
+      }
+    }
+
+    async function loadCandles(tf = currentTf, autoRender = true) {
+      currentTf = tf;
+      const res = await fetch(`/api/candles?tf=${tf}`);
+      const data = await res.json();
+      candles = data.candles || [];
+      vwapMap = new Map((data.vwap || []).map((v) => [v.time, v.value]));
+
+      candleSeries.setData(candles.map((c) => ({
+        time: c.time, open: c.open, high: c.high, low: c.low, close: c.close,
+      })));
+      volumeSeries.setData(candles.map((c) => ({
+        time: c.time,
+        value: c.volume,
+        color: c.close >= c.open ? "rgba(237,237,237,0.18)" : "rgba(113,113,122,0.16)",
+      })));
+      vwapSeries.setData(showVwap ? (data.vwap || []) : []);
+      if (autoRender) renderMarkers();
+      chart.timeScale().fitContent();
+      document.getElementById("statusText").textContent =
+        candles.length ? `${tf} · ${candles.length} 根 K 线` : "暂无 K 线数据，请点同步";
+    }
+
+    async function loadDeals(autoRender = true) {
+      const res = await fetch("/api/deals");
+      const data = await res.json();
+      deals = data.deals || [];
+      if (autoRender) {
+        renderDealsSummary();
+        renderSidebarContent();
+        renderMarkers();
+      }
+    }
+
+    async function loadNotes(autoRender = true) {
+      const res = await fetch("/api/notes");
+      const data = await res.json();
+      notes = data.notes || [];
+      if (autoRender) {
+        renderFilterChips();
+        renderSidebarContent();
+        renderMarkers();
+      }
+    }
+
+    // Toolbar controls
+    document.querySelectorAll("#tfGroup button").forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll("#tfGroup button").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        loadCandles(btn.dataset.tf);
+      };
+    });
+
+    document.getElementById("toggleVwap").onclick = (e) => {
+      showVwap = !showVwap;
+      e.target.classList.toggle("active", showVwap);
+      if (showVwap) {
+        const pts = [];
+        for (const c of candles) {
+          if (vwapMap.has(c.time)) pts.push({ time: c.time, value: vwapMap.get(c.time) });
+        }
+        vwapSeries.setData(pts);
+      } else {
+        vwapSeries.setData([]);
+      }
+    };
+
+    document.getElementById("toggleDeals").onclick = (e) => {
+      showDeals = !showDeals;
+      e.target.classList.toggle("active", showDeals);
+      renderMarkers();
+    };
+
+    document.getElementById("toggleSidebarBtn").onclick = () => {
+      setSidebarCollapsed(!sidebarCollapsed);
+    };
+
+    document.getElementById("calPrev").onclick = () => {
+      calMonth -= 1;
+      if (calMonth < 1) { calMonth = 12; calYear -= 1; }
+      renderSidebarContent();
+    };
+
+    document.getElementById("calNext").onclick = () => {
+      calMonth += 1;
+      if (calMonth > 12) { calMonth = 1; calYear += 1; }
+      renderSidebarContent();
+    };
+
+    document.getElementById("collapseAllBtn").onclick = () => {
+      expandedDates.clear();
+      renderSidebarContent();
+    };
+
+    document.getElementById("syncBtn").onclick = async (e) => {
+      const btn = e.target;
+      btn.disabled = true;
+      btn.textContent = "同步中...";
+      try {
+        const res = await fetch("/api/sync", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "同步失败");
+        await Promise.all([loadCandles(currentTf), loadDeals()]);
+        showToast(`同步成功 · M5 ${data.candles.M5} 根 · 成交 ${data.deals_synced} 条`);
+      } catch (err) {
+        showToast("同步失败：" + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "同步 MT5";
+      }
+    };
+
+    // Boot
+    async function boot() {
+      await Promise.all([
+        loadCandles("M5", false),
+        loadDeals(false),
+        loadNotes(false),
+      ]);
+      renderFilterChips();
+      renderDealsSummary();
+      renderSidebarContent();
+      renderMarkers();
+    }
+    boot();
+  </script>
+</body>
+</html>
