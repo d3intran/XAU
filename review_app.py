@@ -27,7 +27,10 @@ START_DT_BJ = datetime(2026, 11, 30, 0, 0, 0, tzinfo=BJ_TZ)
 START_TS = int(START_DT_BJ.timestamp())
 _SYNC_LOCK = threading.Lock()
 
+M1_KEEP_DAYS = 5  # M1 仅滚动保留近 5 天，兼顾本周微观拐点复盘与数据库轻量
+
 TF_MAP = {
+    "M1": mt5.TIMEFRAME_M1,
     "M5": mt5.TIMEFRAME_M5,
     "M15": mt5.TIMEFRAME_M15,
     "H1": mt5.TIMEFRAME_H1,
@@ -201,11 +204,15 @@ def sync_from_mt5(account_profile: str = "real") -> dict[str, Any]:
 
         date_from = datetime.fromtimestamp(START_TS)
         date_to = datetime.now() + timedelta(days=2)
+        m1_cutoff_ts = max(START_TS, int((datetime.now(BJ_TZ) - timedelta(days=M1_KEEP_DAYS)).timestamp()))
+        m1_date_from = datetime.fromtimestamp(m1_cutoff_ts)
 
         candle_counts: dict[str, int] = {}
         with get_conn() as conn:
             for tf_name, tf_const in TF_MAP.items():
-                rates = mt5.copy_rates_range(SYMBOL, tf_const, date_from, date_to)
+                tf_from = m1_date_from if tf_name == "M1" else date_from
+                tf_min_ts = m1_cutoff_ts if tf_name == "M1" else START_TS
+                rates = mt5.copy_rates_range(SYMBOL, tf_const, tf_from, date_to)
                 if rates is None or len(rates) == 0:
                     candle_counts[tf_name] = 0
                     continue
@@ -221,8 +228,13 @@ def sync_from_mt5(account_profile: str = "real") -> dict[str, Any]:
                         int(r[5]),
                     )
                     for r in rates
-                    if int(r[0]) >= START_TS
+                    if int(r[0]) >= tf_min_ts
                 ]
+                if tf_name == "M1":
+                    conn.execute(
+                        "DELETE FROM candles WHERE symbol = ? AND timeframe = 'M1' AND time < ?",
+                        (SYMBOL, m1_cutoff_ts),
+                    )
                 conn.executemany(
                     """
                     INSERT OR REPLACE INTO candles (symbol, timeframe, time, open, high, low, close, volume)
@@ -335,7 +347,7 @@ def index() -> FileResponse:
 def get_candles(tf: str = "M5") -> dict[str, Any]:
     tf_upper = tf.upper()
     if tf_upper not in TF_MAP:
-        raise HTTPException(status_code=400, detail="tf 仅支持 M5, M15, H1")
+        raise HTTPException(status_code=400, detail="tf 仅支持 M1, M5, M15, H1")
     with get_conn() as conn:
         rows = conn.execute(
             """

@@ -741,6 +741,7 @@
     </div>
     <div class="toolbar">
       <div class="btn-group" id="tfGroup">
+        <button data-tf="M1">M1</button>
         <button data-tf="M5" class="active">M5</button>
         <button data-tf="M15">M15</button>
         <button data-tf="H1">H1</button>
@@ -852,6 +853,7 @@
           <div class="form-row">
             <label>主要观察周期</label>
             <select id="noteTf">
+              <option value="M1">M1</option>
               <option value="M5">M5</option>
               <option value="M15">M15</option>
               <option value="H1">H1</option>
@@ -1150,7 +1152,7 @@
       const snapped = snapTimeToBar(ts);
       const idx = candles.findIndex((c) => c.time === snapped);
       if (idx === -1) return;
-      const half = currentTf === "M5" ? 36 : (currentTf === "M15" ? 24 : 14);
+      const half = currentTf === "M1" ? 60 : (currentTf === "M5" ? 36 : (currentTf === "M15" ? 24 : 14));
       chart.timeScale().setVisibleLogicalRange({
         from: Math.max(0, idx - half),
         to: Math.min(candles.length + 4, idx + half),
@@ -1604,7 +1606,7 @@
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || "同步失败");
         await Promise.all([loadCandles(currentTf), loadDeals()]);
-        showToast(`同步成功 · M5 ${data.candles.M5} 根 · 成交 ${data.deals_synced} 条`);
+        showToast(`同步成功 · M1 ${data.candles.M1 ?? 0} / M5 ${data.candles.M5} 根 · 成交 ${data.deals_synced} 条`);
       } catch (err) {
         showToast("同步失败：" + err.message);
       } finally {

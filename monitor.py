@@ -7,6 +7,12 @@ from datetime import datetime, timedelta, timezone
 import MetaTrader5 as mt5
 from dotenv import load_dotenv
 
+UNIT_R_USD = 4.0
+DAILY_LOSS_CAP_USD = 8.0
+COOLDOWN_MINUTES = 15
+DEFAULT_SYMBOL = "XAUUSDc"
+BJ_TZ = timezone(timedelta(hours=8))
+
 TRADE_MODE_MAP = {
     mt5.ACCOUNT_TRADE_MODE_DEMO: "模拟盘 (Demo)",
     mt5.ACCOUNT_TRADE_MODE_CONTEST: "竞赛盘 (Contest)",
@@ -68,6 +74,160 @@ def fmt_money(value: float, currency: str, signed: bool = False) -> str:
         usd_fmt = f"{value / 100:+,.2f}" if signed else f"{value / 100:,.2f}"
         return f"{fmt} USC (≈ {usd_fmt} USD)"
     return f"{fmt} {currency}"
+
+
+def to_usd(value: float, currency: str) -> float:
+    return value / 100.0 if currency.upper() == "USC" else value
+
+
+def calc_sl_pnl_usd(
+    symbol: str,
+    is_buy: bool,
+    volume: float,
+    price_open: float,
+    sl: float,
+    currency: str,
+) -> float | None:
+    """估算单笔持仓/挂单若触发 SL 时的净盈亏（USD）；未设 SL 返回 None。"""
+    if sl <= 0:
+        return None
+    si = mt5.symbol_info(symbol)
+    contract_size = float(si.trade_contract_size) if si else 100.0
+    diff = (sl - price_open) if is_buy else (price_open - sl)
+    raw_pnl = diff * volume * contract_size
+    return to_usd(raw_pnl, currency)
+
+
+def print_risk_and_anchors(
+    positions: tuple | list,
+    orders: tuple | list,
+    deals: tuple | list,
+    currency: str,
+    symbol: str = DEFAULT_SYMBOL,
+) -> None:
+    """输出同步风险敞口预警、当日熔断额度、冷却状态及盘面核心锚点。"""
+    print("-" * 72)
+    print("风控体检 & 盘面锚点:")
+
+    # 1. 同步风险敞口（持仓 + 挂单）
+    no_sl_items: list[str] = []
+    pos_sl_net = 0.0
+    pos_risk = 0.0
+    for p in positions:
+        pnl_sl = calc_sl_pnl_usd(
+            p.symbol,
+            p.type == mt5.POSITION_TYPE_BUY,
+            float(p.volume),
+            float(p.price_open),
+            float(p.sl),
+            currency,
+        )
+        if pnl_sl is None:
+            no_sl_items.append(f"持仓#{p.ticket}")
+        else:
+            pos_sl_net += pnl_sl
+            if pnl_sl < 0:
+                pos_risk += -pnl_sl
+
+    ord_risk = 0.0
+    for o in orders:
+        is_buy = o.type in (
+            mt5.ORDER_TYPE_BUY,
+            mt5.ORDER_TYPE_BUY_LIMIT,
+            mt5.ORDER_TYPE_BUY_STOP,
+            mt5.ORDER_TYPE_BUY_STOP_LIMIT,
+        )
+        pnl_sl = calc_sl_pnl_usd(
+            o.symbol,
+            is_buy,
+            float(o.volume_current),
+            float(o.price_open),
+            float(o.sl),
+            currency,
+        )
+        if pnl_sl is None:
+            no_sl_items.append(f"挂单#{o.ticket}")
+        elif pnl_sl < 0:
+            ord_risk += -pnl_sl
+
+    total_worst_risk = max(0.0, -pos_sl_net) + ord_risk
+    risk_status = "正常"
+    alerts: list[str] = []
+    if no_sl_items:
+        alerts.append(f"无止损裸单: {', '.join(no_sl_items)}")
+    if total_worst_risk > UNIT_R_USD + 1e-6:
+        alerts.append(f"同步最坏敞口 ${total_worst_risk:.2f} > 1R (${UNIT_R_USD:.2f})")
+    if alerts:
+        risk_status = f"!!! [风控红警] {' | '.join(alerts)}"
+
+    print(
+        f"  同步敞口: 持仓风险 ${pos_risk:.2f} / 持仓SL净额 {pos_sl_net:+.2f} USD | "
+        f"挂单风险 ${ord_risk:.2f} | 合计上限 ${total_worst_risk:.2f}/${UNIT_R_USD:.2f} -> {risk_status}"
+    )
+
+    # 2. 今日（UTC 08:00 BJT 换日）已实现盈亏、开仓笔数与平仓冷却
+    now_utc = datetime.now(timezone.utc)
+    utc_day_start = int(now_utc.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+    trade_deals = [d for d in deals if d.type in (mt5.DEAL_TYPE_BUY, mt5.DEAL_TYPE_SELL)]
+    today_in = [d for d in trade_deals if d.entry == mt5.DEAL_ENTRY_IN and int(d.time) >= utc_day_start]
+    today_out = [d for d in trade_deals if d.entry != mt5.DEAL_ENTRY_IN and int(d.time) >= utc_day_start]
+    today_pnl_usd = sum(to_usd(d.profit + d.swap + d.commission, currency) for d in today_out)
+    remaining_budget = max(0.0, DAILY_LOSS_CAP_USD + min(0.0, today_pnl_usd))
+
+    budget_flag = " [!!! 已触发日熔断停盘]" if today_pnl_usd <= -DAILY_LOSS_CAP_USD + 1e-6 else ""
+    count_flag = " [已达每日2单建议上限]" if len(today_in) >= 2 else ""
+    print(
+        f"  今日纪律: 已实现 {today_pnl_usd:+.2f} USD | 剩余日亏损额度 ${remaining_budget:.2f}/${DAILY_LOSS_CAP_USD:.2f}{budget_flag} | "
+        f"今日开仓 {len(today_in)} 笔{count_flag}"
+    )
+
+    all_out = [d for d in trade_deals if d.entry != mt5.DEAL_ENTRY_IN]
+    if all_out:
+        last_out = max(all_out, key=lambda d: int(d.time))
+        elapsed_min = (time.time() - int(last_out.time)) / 60.0
+        last_out_bj = datetime.fromtimestamp(int(last_out.time), tz=BJ_TZ).strftime("%m-%d %H:%M")
+        if 0 <= elapsed_min < COOLDOWN_MINUTES:
+            print(
+                f"  冷却状态: !!! [冷却中] 距上单平仓 ({last_out_bj}) 仅 {elapsed_min:.1f} 分钟 "
+                f"(需满 {COOLDOWN_MINUTES} 分钟)"
+            )
+        else:
+            print(f"  冷却状态: 已就绪 (上单平仓于 {last_out_bj} BJT)")
+
+    # 3. 盘面核心锚点（现价 / VWAP / DayH / DayL / H1 ATR14 / 推荐手数）
+    tick = mt5.symbol_info_tick(symbol)
+    h1_rates = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_H1, 0, 20)
+    m5_rates = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_M5, 0, 320)
+
+    atr14 = 0.0
+    if h1_rates is not None and len(h1_rates) >= 16:
+        # 使用最近 14 根已收盘 H1 K 线计算真实波幅均值
+        trs: list[float] = []
+        for i in range(len(h1_rates) - 15, len(h1_rates) - 1):
+            hi, lo, prev_c = float(h1_rates[i][2]), float(h1_rates[i][3]), float(h1_rates[i - 1][4])
+            trs.append(max(hi - lo, abs(hi - prev_c), abs(lo - prev_c)))
+        atr14 = sum(trs) / len(trs)
+
+    vwap_str = "-"
+    range_str = "-"
+    if m5_rates is not None and len(m5_rates) > 0:
+        last_bar_utc = datetime.fromtimestamp(int(m5_rates[-1][0]), tz=timezone.utc)
+        sess_start = int(last_bar_utc.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        sess_bars = [r for r in m5_rates if int(r[0]) >= sess_start]
+        if sess_bars:
+            cum_pv = sum(((float(r[2]) + float(r[3]) + float(r[4])) / 3.0) * max(float(r[5]), 1.0) for r in sess_bars)
+            cum_v = sum(max(float(r[5]), 1.0) for r in sess_bars)
+            vwap = cum_pv / cum_v if cum_v > 0 else 0.0
+            day_h = max(float(r[2]) for r in sess_bars)
+            day_l = min(float(r[3]) for r in sess_bars)
+            sess_label = last_bar_utc.strftime("%m-%d")
+            vwap_str = f"{vwap:.2f}"
+            range_str = f"DayH {day_h:.2f} / DayL {day_l:.2f} (波幅 ${day_h - day_l:.2f}, {sess_label} UTC日)"
+
+    price_str = f"Bid {tick.bid:.2f} / Ask {tick.ask:.2f} (点差 {tick.ask - tick.bid:.2f})" if tick else "-"
+    rec_lot = min(0.20, round(UNIT_R_USD / max(atr14, 15.0), 2)) if atr14 > 0 else 0.20
+    print(f"  {symbol}: {price_str} | VWAP {vwap_str} | H1 ATR(14) ${atr14:.2f} (建议手数 <= {rec_lot:.2f})")
+    print(f"  日内区间: {range_str}")
 
 
 def print_snapshot(history_days: int = 7) -> None:
@@ -152,6 +312,12 @@ def print_snapshot(history_days: int = 7) -> None:
                 f"  {dt} | #{d.ticket} | {sym:<10} | {dtype:<7} | "
                 f"量 {d.volume:>5.2f} | 价 {d.price:.3f} | 盈亏 {fmt_money(d.profit, cur, signed=True)}"
             )
+    print_risk_and_anchors(
+        positions=positions or (),
+        orders=orders or (),
+        deals=deals or (),
+        currency=cur,
+    )
     print("=" * 72)
 
 
