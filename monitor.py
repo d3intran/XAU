@@ -52,6 +52,19 @@ def load_config(account_profile: str | None = None) -> tuple[int, str, str, str]
 
 
 def connect_mt5(login: int, password: str, server: str, terminal_path: str) -> None:
+    """优先静默附着已运行且同账号的 MT5 终端，避免重复登录或弹出 Exness 窗口。"""
+    # 1. 尝试无参静默附着已运行的终端（不传 path/login，不抢焦点、不触发重登弹窗）
+    if mt5.initialize(timeout=15000):
+        acc = mt5.account_info()
+        if acc is not None and int(acc.login) == login and acc.server == server:
+            return
+        # 终端已启动但当前账号/服务器不匹配时，仅做一次静默切换
+        if mt5.login(login=login, password=password, server=server, timeout=30000):
+            time.sleep(0.8)
+            return
+        mt5.shutdown()
+
+    # 2. 终端未启动时，再按路径启动并用 .env 只读凭据登录
     kwargs: dict = {
         "login": login,
         "password": password,
@@ -92,10 +105,12 @@ def calc_sl_pnl_usd(
     if sl <= 0:
         return None
     si = mt5.symbol_info(symbol)
-    contract_size = float(si.trade_contract_size) if si else 100.0
+    contract_size = float(si.trade_contract_size) if si else 1.0
     diff = (sl - price_open) if is_buy else (price_open - sl)
-    raw_pnl = diff * volume * contract_size
-    return to_usd(raw_pnl, currency)
+    # Exness 美分合约 (如 XAUUSDc) contract_size=1.0 表示 1手=1盎司，即每跳$1对应$1.00 USD (100 USC)
+    if currency.upper() == "USC" and contract_size <= 10.0:
+        return diff * volume * contract_size
+    return to_usd(diff * volume * contract_size, currency)
 
 
 def print_risk_and_anchors(
@@ -194,10 +209,11 @@ def print_risk_and_anchors(
         else:
             print(f"  冷却状态: 已就绪 (上单平仓于 {last_out_bj} BJT)")
 
-    # 3. 盘面核心锚点（现价 / VWAP / DayH / DayL / H1 ATR14 / 推荐手数）
+    # 3. 盘面核心锚点（现价 / VWAP / DayH / DayL / PDH / PDL / H1 ATR14 / 近6根M5波动）
     tick = mt5.symbol_info_tick(symbol)
     h1_rates = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_H1, 0, 20)
     m5_rates = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_M5, 0, 320)
+    d1_rates = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_D1, 0, 7)
 
     atr14 = 0.0
     if h1_rates is not None and len(h1_rates) >= 16:
@@ -210,6 +226,9 @@ def print_risk_and_anchors(
 
     vwap_str = "-"
     range_str = "-"
+    m5_vol_str = "-"
+    day_h: float | None = None
+    day_l: float | None = None
     if m5_rates is not None and len(m5_rates) > 0:
         last_bar_utc = datetime.fromtimestamp(int(m5_rates[-1][0]), tz=timezone.utc)
         sess_start = int(last_bar_utc.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
@@ -223,14 +242,73 @@ def print_risk_and_anchors(
             sess_label = last_bar_utc.strftime("%m-%d")
             vwap_str = f"{vwap:.2f}"
             range_str = f"DayH {day_h:.2f} / DayL {day_l:.2f} (波幅 ${day_h - day_l:.2f}, {sess_label} UTC日)"
+        if len(m5_rates) >= 7:
+            closed_m5 = m5_rates[-7:-1]
+            m5_avg_rng = sum(float(r[2]) - float(r[3]) for r in closed_m5) / len(closed_m5)
+            if m5_avg_rng < 4.0:
+                regime = "低波(可轻仓窄损)"
+            elif m5_avg_rng < 7.5:
+                regime = "中波(标准结构损)"
+            else:
+                regime = "高波(严禁窄损/必等收盘)"
+            m5_vol_str = f"${m5_avg_rng:.2f} [{regime}]"
+
+    pd_str = "-"
+    if d1_rates is not None and len(d1_rates) >= 2:
+        # 跳过 Exness 服务器周日仅 1 小时的迷你 D1 棒 (UTC Sunday, weekday == 6)
+        full_days = [
+            r
+            for r in d1_rates[:-1]
+            if datetime.fromtimestamp(int(r[0]), tz=timezone.utc).weekday() != 6
+        ]
+        prev_d1 = full_days[-1] if full_days else d1_rates[-2]
+        prev_date = datetime.fromtimestamp(int(prev_d1[0]), tz=timezone.utc).strftime("%m-%d")
+        pdh = float(prev_d1[2])
+        pdl = float(prev_d1[3])
+        bid = float(tick.bid) if tick else float(d1_rates[-1][4])
+
+        if day_h is not None and day_h > pdh:
+            pdh_state = (
+                f"已扫+${day_h - pdh:.1f}并收回" if bid < pdh else f"已站上+${bid - pdh:.1f}"
+            )
+        else:
+            pdh_state = f"距+${pdh - bid:.1f}"
+
+        if day_l is not None and day_l < pdl:
+            pdl_state = (
+                f"已扫-${pdl - day_l:.1f}并收回" if bid > pdl else f"已跌破-${pdl - bid:.1f}"
+            )
+        else:
+            pdl_state = f"距-${bid - pdl:.1f}"
+
+        pd_str = f"PDH {pdh:.2f} ({pdh_state}) / PDL {pdl:.2f} ({pdl_state}) [{prev_date}]"
 
     price_str = f"Bid {tick.bid:.2f} / Ask {tick.ask:.2f} (点差 {tick.ask - tick.bid:.2f})" if tick else "-"
     rec_lot = min(0.20, round(UNIT_R_USD / max(atr14, 15.0), 2)) if atr14 > 0 else 0.20
     print(f"  {symbol}: {price_str} | VWAP {vwap_str} | H1 ATR(14) ${atr14:.2f} (建议手数 <= {rec_lot:.2f})")
-    print(f"  日内区间: {range_str}")
+    print(f"  日内区间: {range_str} | 近6M5均幅 {m5_vol_str}")
+    print(f"  前日池子: {pd_str}")
 
 
-def print_snapshot(history_days: int = 7) -> None:
+def print_recent_bars(symbol: str = DEFAULT_SYMBOL) -> None:
+    """单进程附带输出近期 H1 / M15 / M5 K 线，避免并行起第二个 MT5 进程导致弹窗。"""
+    specs = [
+        ("H1 (近8根)", mt5.TIMEFRAME_H1, 8),
+        ("M15 (近8根)", mt5.TIMEFRAME_M15, 8),
+        ("M5 (近12根)", mt5.TIMEFRAME_M5, 12),
+    ]
+    for title, tf, count in specs:
+        rates = mt5.copy_rates_from_pos(symbol, tf, 0, count)
+        if rates is None or len(rates) == 0:
+            continue
+        print(f"近期K线 {title}:")
+        for r in rates:
+            dt = datetime.fromtimestamp(int(r[0]), tz=BJ_TZ).strftime("%m-%d %H:%M")
+            o, h, l, c, v = float(r[1]), float(r[2]), float(r[3]), float(r[4]), int(r[5])
+            print(f"  {dt} | O={o:.2f} H={h:.2f} L={l:.2f} C={c:.2f} chg={c - o:+.2f} rng={h - l:.2f} v={v}")
+
+
+def print_snapshot(history_days: int = 7, show_bars: bool = False) -> None:
     account = mt5.account_info()
     if account is None:
         code, message = mt5.last_error()
@@ -318,6 +396,9 @@ def print_snapshot(history_days: int = 7) -> None:
         deals=deals or (),
         currency=cur,
     )
+    if show_bars:
+        print("-" * 72)
+        print_recent_bars()
     print("=" * 72)
 
 
@@ -332,13 +413,14 @@ def main() -> int:
     )
     parser.add_argument("--watch", type=int, default=0, help="持续监控轮询间隔（秒），0 表示仅读取一次")
     parser.add_argument("--days", type=int, default=7, help="查询最近 N 天的历史成交（默认 7 天）")
+    parser.add_argument("--bars", action="store_true", help="单次连接同时输出近期 H1/M15/M5 K 线")
     args = parser.parse_args()
 
     login, password, server, terminal_path = load_config(args.account)
     connect_mt5(login, password, server, terminal_path)
     try:
         while True:
-            print_snapshot(history_days=args.days)
+            print_snapshot(history_days=args.days, show_bars=args.bars)
             if args.watch <= 0:
                 break
             time.sleep(args.watch)

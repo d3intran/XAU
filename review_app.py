@@ -186,17 +186,30 @@ def sync_from_mt5(account_profile: str = "real") -> dict[str, Any]:
     if not login_raw or not password or not server:
         raise RuntimeError(f".env 中缺少 MT5_{profile}_LOGIN / PASSWORD / SERVER")
 
-    if not mt5.initialize(
-        path=terminal_path,
-        login=int(login_raw),
-        password=password,
-        server=server,
-        timeout=30000,
-    ):
-        code, msg = mt5.last_error()
-        raise RuntimeError(f"MT5 连接失败: code={code}, msg={msg}")
+    target_login = int(login_raw)
+    attached = False
+    # 优先无参静默附着已运行且同账号的 MT5 终端，避免重复登录或弹出 Exness 窗口
+    if mt5.initialize(timeout=15000):
+        acc = mt5.account_info()
+        if acc is not None and int(acc.login) == target_login and acc.server == server:
+            attached = True
+        elif mt5.login(login=target_login, password=password, server=server, timeout=30000):
+            time.sleep(0.8)
+            attached = True
+        else:
+            mt5.shutdown()
 
-    time.sleep(0.8)
+    if not attached:
+        if not mt5.initialize(
+            path=terminal_path,
+            login=target_login,
+            password=password,
+            server=server,
+            timeout=30000,
+        ):
+            code, msg = mt5.last_error()
+            raise RuntimeError(f"MT5 连接失败: code={code}, msg={msg}")
+        time.sleep(0.8)
     try:
         mt5.symbol_select(SYMBOL, True)
         account = mt5.account_info()
