@@ -8,6 +8,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import sqlite3
 from collections import defaultdict
@@ -20,7 +21,8 @@ DB_PATH = BASE_DIR / "journal.db"
 REVIEWS_DIR = BASE_DIR / "reviews"
 
 BJ_TZ = timezone(timedelta(hours=8))
-UNIT_R_USD = 4.0  # 1R = $4.00 (400 USC)
+TRADING_DAY_ROLLOVER_HOURS = 6  # 北京时间 06:00 换日（匹配黄金 07:00 开盘 / 次日 05:59 收盘）
+UNIT_R_USD = 4.0  # 基准统计单位 1R = $4.00 (400 USC)
 
 
 def fmt_bj(ts: int, fmt: str = "%Y-%m-%d %H:%M:%S") -> str:
@@ -42,6 +44,11 @@ def fmt_r(usd: float) -> str:
     r_val = usd / UNIT_R_USD
     sign = "+" if r_val >= 0 else "-"
     return f"{sign}{abs(r_val):.2f}R"
+
+
+def trading_day_dt(ts: int) -> datetime:
+    """按北京时间 06:00 换日，避免周一 07:xx 误归入上周日 UTC。"""
+    return datetime.fromtimestamp(ts, tz=BJ_TZ) - timedelta(hours=TRADING_DAY_ROLLOVER_HOURS)
 
 
 def load_data() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[int, float, float]]]:
@@ -88,8 +95,6 @@ def pair_trades(
     m5_candles: list[tuple[int, float, float]],
 ) -> list[dict[str, Any]]:
     """将 IN/OUT 成交配对为完整交易，并基于 M5 K 线计算每笔交易的 MFE / MAE。"""
-    import bisect
-
     candle_times = [c[0] for c in m5_candles]
     open_stack: list[dict[str, Any]] = []
     paired: list[dict[str, Any]] = []
@@ -138,15 +143,15 @@ def pair_trades(
         else:
             mfe_pts = mae_pts = 0.0
 
-        # 按 UTC 换日（北京时间 08:00）划分交易日与交易周
-        utc_dt = datetime.fromtimestamp(t_in, tz=timezone.utc)
-        iso_year, iso_week, _ = utc_dt.isocalendar()
+        tdt = trading_day_dt(t_in)
+        iso_year, iso_week, _ = tdt.isocalendar()
         paired.append(
             {
                 "in_time": t_in,
                 "out_time": t_out,
-                "utc_day": utc_dt.strftime("%Y-%m-%d"),
+                "trading_day": tdt.strftime("%Y-%m-%d"),
                 "week_key": (iso_year, iso_week),
+                "symbol": od["symbol"],
                 "side": side,
                 "volume": vol,
                 "in_price": p_in,
@@ -159,11 +164,10 @@ def pair_trades(
             }
         )
 
-    # 按交易日标注开仓序号（#1, #2, #3...）
     day_seq: dict[str, int] = defaultdict(int)
     for t in sorted(paired, key=lambda x: x["in_time"]):
-        day_seq[t["utc_day"]] += 1
-        t["day_order"] = day_seq[t["utc_day"]]
+        day_seq[t["trading_day"]] += 1
+        t["day_order"] = day_seq[t["trading_day"]]
     return paired
 
 
@@ -186,60 +190,95 @@ def build_daily_markdown(
     day: str,
     day_deals: list[dict[str, Any]],
     day_notes: list[dict[str, Any]],
+    prev_day: str | None = None,
+    next_day: str | None = None,
 ) -> str:
     closed = [d for d in day_deals if d["entry_type"] == "OUT"]
     day_usd = sum(to_usd(d["profit"], d["currency"]) for d in closed)
     wins = sum(1 for d in closed if d["profit"] > 0)
     losses = sum(1 for d in closed if d["profit"] < 0)
 
+    nav_parts = [
+        "[← 复盘总览](./README.md)",
+        "[项目首页](../README.md)",
+        "[交易实战手册](../docs/trading-playbook.md)",
+    ]
     lines: list[str] = [
+        " · ".join(nav_parts),
+        "",
         f"# {day} 复盘记录",
         "",
-        f"> 平仓笔数：`{len(closed)}`（盈 `{wins}` / 亏 `{losses}`） | 当日已实现净盈亏：`{fmt_usd(day_usd)}`（`{fmt_r(day_usd)}`） | 复盘笔记：`{len(day_notes)}` 条",
+        f"> 平仓 **{len(closed)}** 笔（{wins} 胜 / {losses} 负） · 净盈亏 **{fmt_usd(day_usd)}**（{fmt_r(day_usd)}） · 笔记 **{len(day_notes)}** 条",
         "",
     ]
 
     if day_deals:
-        lines.extend(
-            [
-                "## 成交明细",
-                "",
-                "| 时间 (UTC+8) | 票号 | 方向 | 开平 | 手数 | 成交价 | 净盈亏 (USD) | 盈亏 (R) |",
-                "| --- | --- | --- | --- | ---: | ---: | ---: | ---: |",
-            ]
-        )
+        has_multi_symbol = len({d["symbol"] for d in day_deals}) > 1
+        lines.append("## 成交明细")
+        lines.append("")
+        if has_multi_symbol:
+            lines.extend(
+                [
+                    "| 时间 (UTC+8) | 品种 | 方向 | 开平 | 手数 | 成交价 | 净盈亏 | R |",
+                    "| --- | --- | :---: | :---: | ---: | ---: | ---: | ---: |",
+                ]
+            )
+        else:
+            lines.extend(
+                [
+                    "| 时间 (UTC+8) | 方向 | 开平 | 手数 | 成交价 | 净盈亏 | R |",
+                    "| --- | :---: | :---: | ---: | ---: | ---: | ---: |",
+                ]
+            )
+
         for d in day_deals:
             t_str = fmt_bj(d["time"], "%H:%M:%S")
             if d["entry_type"] == "OUT":
                 usd = to_usd(d["profit"], d["currency"])
-                pnl_s = f"`{fmt_usd(usd)}`"
-                r_s = f"`{fmt_r(usd)}`"
+                pnl_s = f"**{fmt_usd(usd)}**"
+                r_s = fmt_r(usd)
             else:
                 pnl_s = "-"
                 r_s = "-"
-            lines.append(
-                f"| {t_str} | #{d['ticket']} | {d['side']} | {d['entry_type']} | "
-                f"{d['volume']:.2f} | {d['price']:.3f} | {pnl_s} | {r_s} |"
-            )
+            if has_multi_symbol:
+                lines.append(
+                    f"| {t_str} | {d['symbol']} | {d['side']} | {d['entry_type']} | "
+                    f"{d['volume']:.2f} | {d['price']:.3f} | {pnl_s} | {r_s} |"
+                )
+            else:
+                lines.append(
+                    f"| {t_str} | {d['side']} | {d['entry_type']} | "
+                    f"{d['volume']:.2f} | {d['price']:.3f} | {pnl_s} | {r_s} |"
+                )
         lines.append("")
 
     if day_notes:
-        lines.extend(["## 盘面与复盘笔记", ""])
+        lines.extend(["## 复盘笔记", ""])
         for n in day_notes:
             t_str = fmt_bj(n["time"], "%H:%M")
             lines.extend(
                 [
-                    f"### #{n['id']:02d} [{n['tag']}] {n['title']}",
+                    f"### #{n['id']:02d} · `{n['tag']}` {n['title']}",
                     "",
-                    f"- **时间**：`{day} {t_str}` (UTC+8)　|　**价格**：`{n['price']:.2f}`　|　**周期**：`{n['timeframe']}`",
+                    f"> `{day} {t_str}` (UTC+8) · 价格 `{n['price']:.2f}` · 周期 `{n['timeframe']}`",
+                    "",
                 ]
             )
-            if n["pattern"].strip():
-                lines.append(f"- **盘面形态 / 经过**：{n['pattern'].strip()}")
-            lines.append(f"- **复盘结论 / 规则沉淀**：{n['reflection'].strip()}")
-            lines.append("")
+            pattern_text = n["pattern"].strip()
+            if pattern_text:
+                lines.extend(["**盘面形态 / 经过**", "", pattern_text, ""])
+            reflection_text = n["reflection"].strip()
+            if reflection_text:
+                lines.extend(["**复盘结论 / 规则沉淀**", "", reflection_text, ""])
 
-    lines.extend(["---", "", "[← 返回复盘总览](./README.md)", ""])
+    footer_links: list[str] = []
+    if prev_day:
+        footer_links.append(f"[← {prev_day}](./{prev_day}.md)")
+    footer_links.append("[复盘总览](./README.md)")
+    if next_day:
+        footer_links.append(f"[{next_day} →](./{next_day}.md)")
+
+    lines.extend(["---", "", " · ".join(footer_links), ""])
     return "\n".join(lines)
 
 
@@ -262,60 +301,59 @@ def build_index_markdown(
     pf_str = f"{pf:.2f}" if pf != float("inf") else "∞"
 
     lines: list[str] = [
+        "[← 项目首页](../README.md) · [交易实战手册](../docs/trading-playbook.md) · [交易心理与红线](../docs/mindset-and-pitfalls.md) · [Week 3 周报](../docs/weekly-reports/2026-W51-week3.md)",
+        "",
         "# XAUUSDc 交易复盘归档",
         "",
-        "本目录由 `uv run python export_reviews.py`（支持 `--sync` 一键拉取 MT5 后导出）从本地 SQLite 数据库 [`journal.db`](../journal.db) 自动生成。",
+        f"自动导出自 [`journal.db`](../journal.db)（`uv run python export_reviews.py`），基准统计单位 `1R = ${UNIT_R_USD:.2f}`。",
         "",
-        "## 累计统计（实盘 `XAUUSDc`，`1R = $4.00`）",
+        "## 核心统计概览",
         "",
-        "| 指标 | 数值 |",
-        "| --- | --- |",
-        f"| 覆盖日期 | `{days[0]}` ~ `{days[-1]}`（共 `{len(days)}` 个记录日） |",
-        f"| 成交明细 / 平仓笔数 | `{len(deals)}` 条成交 / `{len(closed)}` 笔平仓 |",
-        f"| 胜 / 负 | `{len(wins)}` 胜 / `{len(losses)}` 负（胜率 `{win_rate:.1f}%`） |",
-        f"| 总盈利 / 总亏损 | `+{fmt_usd(gross_win, signed=False)}` / `-{fmt_usd(gross_loss, signed=False)}`（盈亏比 PF `{pf_str}`） |",
-        f"| 累计净盈亏 | **`{fmt_usd(total_usd)}`**（**`{fmt_r(total_usd)}`**） |",
-        f"| 复盘笔记总数 | `{len(notes)}` 条 |",
+        "| 覆盖周期 | 平仓笔数 | 胜率 (胜/负) | 总盈 / 总亏 | PF | 累计净盈亏 | 复盘笔记 |",
+        "| --- | ---: | :---: | :---: | ---: | ---: | ---: |",
+        (
+            f"| {days[0]} ~ {days[-1]} ({len(days)}天) | {len(closed)} | {win_rate:.1f}% ({len(wins)}/{len(losses)}) | "
+            f"+{fmt_usd(gross_win, signed=False)} / -{fmt_usd(gross_loss, signed=False)} | {pf_str} | "
+            f"**{fmt_usd(total_usd)}** ({fmt_r(total_usd)}) | {len(notes)} |"
+        ),
         "",
     ]
 
     if paired_trades:
-        # 1. 按周表现进化表
         by_week: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
         for t in paired_trades:
             by_week[t["week_key"]].append(t)
 
         lines.extend(
             [
-                "## 按周进化统计（按 UTC 交易日 `08:00` 换日归属）",
+                "## 按周进化（按北京时间 `06:00` 交易日归属）",
                 "",
-                "| 周次 | 日期范围 (UTC+8) | 笔数 | 胜 / 负（胜率） | 净盈亏 | PF | 均盈 / 均亏 |",
+                "| 周次 | 交易日范围 | 笔数 | 胜率 (胜/负) | 净盈亏 | PF | 均盈 / 均亏 |",
                 "| --- | --- | ---: | :---: | ---: | ---: | :---: |",
             ]
         )
         for idx, wk in enumerate(sorted(by_week.keys()), 1):
             w_trades = by_week[wk]
             n, wn, ln, wr, net, pf_s, avg_w, avg_l, _ = _stats_row(w_trades)
-            d_min = fmt_bj(min(t["in_time"] for t in w_trades), "%m-%d")
-            d_max = fmt_bj(max(t["out_time"] for t in w_trades), "%m-%d")
+            d_min = min(t["trading_day"] for t in w_trades)[5:]
+            d_max = max(t["trading_day"] for t in w_trades)[5:]
             lines.append(
-                f"| Week {idx} | `{d_min}` ~ `{d_max}` | {n} | {wn} / {ln} (`{wr:.1f}%`) | "
-                f"`{fmt_usd(net)}` | `{pf_s}` | `+{fmt_usd(avg_w, signed=False)}` / `-{fmt_usd(avg_l, signed=False)}` |"
+                f"| Week {idx} (W{wk[1]:02d}) | {d_min} ~ {d_max} | {n} | {wr:.1f}% ({wn}/{ln}) | "
+                f"**{fmt_usd(net)}** | {pf_s} | +{fmt_usd(avg_w, signed=False)} / -{fmt_usd(avg_l, signed=False)} |"
             )
         lines.append("")
 
-        # 2. 行为切面体检（开仓序号 + 手数分组）
         slices = [
-            ("每日第 `1~2` 单（主精力区）", [t for t in paired_trades if t["day_order"] <= 2]),
-            ("每日第 `3+` 单（疲劳衰减区）", [t for t in paired_trades if t["day_order"] >= 3]),
-            ("正常手数 `<= 0.20`", [t for t in paired_trades if t["volume"] <= 0.20 + 1e-9]),
-            ("偏重手数 `> 0.20`", [t for t in paired_trades if t["volume"] > 0.20 + 1e-9]),
+            ("每日第 1~2 单（主精力区）", [t for t in paired_trades if t["day_order"] <= 2]),
+            ("每日第 3+ 单（疲劳衰减区）", [t for t in paired_trades if t["day_order"] >= 3]),
+            ("正常手数 <= 0.20", [t for t in paired_trades if t["volume"] <= 0.20 + 1e-9]),
+            ("偏重手数 > 0.20", [t for t in paired_trades if t["volume"] > 0.20 + 1e-9]),
         ]
         lines.extend(
             [
-                "## 行为切面体检（精力断崖 & 仓位呼吸空间）",
+                "## 行为切面与利润捕获体检",
                 "",
-                "| 切面维度 | 笔数 | 胜 / 负（胜率） | 净盈亏 | 盈亏 (R) | PF | 单笔均值 |",
+                "| 切面维度 | 笔数 | 胜率 (胜/负) | 净盈亏 | R | PF | 单笔均值 |",
                 "| --- | ---: | :---: | ---: | ---: | ---: | ---: |",
             ]
         )
@@ -324,12 +362,11 @@ def build_index_markdown(
                 continue
             n, wn, ln, wr, net, pf_s, _, _, avg_all = _stats_row(group)
             lines.append(
-                f"| {label} | {n} | {wn} / {ln} (`{wr:.1f}%`) | "
-                f"`{fmt_usd(net)}` | `{fmt_r(net)}` | `{pf_s}` | `{fmt_usd(avg_all)}` |"
+                f"| {label} | {n} | {wr:.1f}% ({wn}/{ln}) | "
+                f"**{fmt_usd(net)}** | {fmt_r(net)} | {pf_s} | {fmt_usd(avg_all)} |"
             )
         lines.append("")
 
-        # 3. MFE / MAE 与利润捕获体检
         n_all = len(paired_trades)
         win_t = [t for t in paired_trades if t["pnl_usd"] > 0]
         loss_t = [t for t in paired_trades if t["pnl_usd"] < 0]
@@ -349,60 +386,53 @@ def build_index_markdown(
 
         lines.extend(
             [
-                "## MFE / MAE 与利润捕获体检（基于 `M5` K 线回溯）",
-                "",
-                "| 体检项 | 数值 |",
-                "| --- | --- |",
-                f"| 持仓期曾浮盈 `>= +1R ($4)` | `{hit_1r} / {n_all}`（`{hit_1r / n_all * 100:.1f}%`） |",
-                f"| 持仓期曾浮盈 `>= +1.5R ($6)` | `{hit_15r} / {n_all}`（`{hit_15r / n_all * 100:.1f}%`） |",
-                f"| 亏损单中曾浮盈 `>= +$2` | `{loss_ever_green} / {len(loss_t)}`（`{(loss_ever_green / len(loss_t) * 100) if loss_t else 0:.1f}%`） |",
-                f"| 盈利单平均 MFE vs 平均实赚 | `+{fmt_usd(avg_win_mfe, signed=False)}` vs `+{fmt_usd(avg_win_pnl, signed=False)}`（利润捕获率 **`{capture_pct:.1f}%`**） |",
-                f"| 平均最大逆行 MAE（全样本 / 盈 / 亏） | `{avg_mae_all:.1f}` 点 / `{avg_mae_win:.1f}` 点 / `{avg_mae_loss:.1f}` 点 |",
+                f"- **MFE 空间（基于 M5 回溯）**：曾浮盈 `>= +1R` 占 **{hit_1r}/{n_all}**（{hit_1r / n_all * 100:.1f}%），`>= +1.5R` 占 **{hit_15r}/{n_all}**（{hit_15r / n_all * 100:.1f}%）",
+                f"- **利润捕获率**：盈利单均 MFE `+{fmt_usd(avg_win_mfe, signed=False)}` vs 均实赚 `+{fmt_usd(avg_win_pnl, signed=False)}`（捕获率 **{capture_pct:.1f}%**）；亏损单曾浮盈 `>= +$2` 占 **{loss_ever_green}/{len(loss_t)}**（{(loss_ever_green / len(loss_t) * 100) if loss_t else 0:.1f}%）",
+                f"- **平均 MAE（全 / 盈 / 亏）**：`{avg_mae_all:.1f}` / `{avg_mae_win:.1f}` / `{avg_mae_loss:.1f}` 点",
                 "",
             ]
         )
 
     lines.extend(
         [
-            "## 按日归档索引",
+            "## 每日归档（按日期倒序）",
             "",
-            "| 日期 | 平仓笔数 | 盈 / 亏 | 当日净盈亏 | 盈亏 (R) | 复盘笔记 | 详情 |",
-            "| --- | ---: | :---: | ---: | ---: | ---: | --- |",
+            "| 日期 | 平仓 | 胜 / 负 | 净盈亏 | R | 笔记 |",
+            "| --- | ---: | :---: | ---: | ---: | ---: |",
         ]
     )
 
-    for day in days:
+    for day in reversed(days):
         d_closed = [d for d in deals_by_day[day] if d["entry_type"] == "OUT"]
         d_usd = sum(to_usd(d["profit"], d["currency"]) for d in d_closed)
         d_w = sum(1 for d in d_closed if d["profit"] > 0)
         d_l = sum(1 for d in d_closed if d["profit"] < 0)
         d_notes = notes_by_day[day]
-        pnl_cell = f"`{fmt_usd(d_usd)}`" if d_closed else "-"
-        r_cell = f"`{fmt_r(d_usd)}`" if d_closed else "-"
+        pnl_cell = f"**{fmt_usd(d_usd)}**" if d_closed else "-"
+        r_cell = fmt_r(d_usd) if d_closed else "-"
         wl_cell = f"{d_w} / {d_l}" if d_closed else "-"
         lines.append(
-            f"| {day} | {len(d_closed)} | {wl_cell} | {pnl_cell} | {r_cell} | "
-            f"{len(d_notes)} | [查看 {day}.md](./{day}.md) |"
+            f"| [{day}](./{day}.md) | {len(d_closed)} | {wl_cell} | {pnl_cell} | {r_cell} | {len(d_notes)} |"
         )
 
-    lines.extend(
-        [
-            "",
-            "## 复盘笔记标签分布",
-            "",
-        ]
-    )
     tag_counts: dict[str, int] = defaultdict(int)
     for n in notes:
         tag_counts[n["tag"]] += 1
     tag_items = sorted(tag_counts.items(), key=lambda kv: (-kv[1], kv[0]))
-    lines.append(" · ".join(f"`{tag}` × {cnt}" for tag, cnt in tag_items))
+    tag_line = " · ".join(f"`{tag}` × {cnt}" for tag, cnt in tag_items)
+
     lines.extend(
         [
             "",
-            "## 结构化备份",
+            "---",
             "",
-            "- 完整 JSON 导出：[`journal_export.json`](./journal_export.json)（含全部 `deals` 与 `notes`，UTF-8 编码）",
+            "<details>",
+            f"<summary>复盘笔记标签分布（共 {len(notes)} 条）与结构化 JSON 导出</summary>",
+            "",
+            tag_line,
+            "",
+            "- 完整数据备份：[`journal_export.json`](./journal_export.json)（含全部 `deals` 与 `notes`，UTF-8）",
+            "</details>",
             "",
         ]
     )
@@ -442,8 +472,10 @@ def main() -> None:
         print("数据库中暂无成交与笔记记录。")
         return
 
-    for day in days:
-        md = build_daily_markdown(day, deals_by_day[day], notes_by_day[day])
+    for idx, day in enumerate(days):
+        prev_day = days[idx - 1] if idx > 0 else None
+        next_day = days[idx + 1] if idx + 1 < len(days) else None
+        md = build_daily_markdown(day, deals_by_day[day], notes_by_day[day], prev_day=prev_day, next_day=next_day)
         (REVIEWS_DIR / f"{day}.md").write_text(md, encoding="utf-8", newline="\n")
 
     index_md = build_index_markdown(deals, notes, paired_trades, days, deals_by_day, notes_by_day)
